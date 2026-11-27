@@ -3356,6 +3356,10 @@ function renderCancellations(cancellations) {
       <div class="delivery-entry-header">
         <span class="delivery-date">${fmtDateTime(c.created_at)}</span>
         ${c.created_by_name ? `<span style="color:var(--text-muted);font-size:.82rem">por ${esc(c.created_by_name)}</span>` : ''}
+        ${isAdminLike() ? `<button class="btn-icon btn-delete" style="margin-left:auto"
+          onclick="deleteCancellation(${state.editingOrderId},${c.id})" title="Eliminar esta cancelación">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg>
+        </button>` : ''}
       </div>
       <div class="delivery-items-list">
         ${c.items.map(it => `
@@ -4258,6 +4262,28 @@ window.deleteDelivery = async function(orderId, delivId, num) {
     $('inp-status').value = updated.status;
     $('form-status-badge').innerHTML = statusBadge(updated.status);
     loadDeliveries(orderId);
+  } catch (err) { toast(err.message, 'error'); }
+};
+
+window.deleteCancellation = async function(orderId, cancId) {
+  if (!await confirm('¿Eliminar esta cancelación del historial? Las unidades canceladas vuelven a quedar pendientes de entrega en el pedido.')) return;
+  try {
+    const updated = await api('DELETE', `/orders/${orderId}/cancellations/${cancId}`);
+    toast('Cancelación eliminada y unidades repuestas al pedido', 'success');
+    if (String(state.editingOrderId) === String(orderId)) {
+      $('inp-status').value = updated.status;
+      $('inp-notes').value = updated.notes || '';
+      state.currentOrderStatus = updated.status;
+      $('form-status-badge').innerHTML = statusBadge(updated.status);
+      if (updated.status !== 'Entregado y cerrado') {
+        $('inp-status').disabled = false;
+        if (isAdminLike() || isDeposito()) $('btn-register-delivery').classList.remove('hidden');
+      }
+      $('btn-close-partial').classList.toggle('hidden', !(updated.status === 'Entrega parcial' && isAdminLike()));
+      updateReturnButtonVisibility();
+      loadCancellations(orderId);
+    }
+    if (!$('list-view').classList.contains('hidden')) loadOrders();
   } catch (err) { toast(err.message, 'error'); }
 };
 
@@ -5375,7 +5401,7 @@ window.toggleJournalDetail = async function(id, btn) {
       manual: 'Manual', venta: 'Venta', cobro: 'Cobro', compra: 'Compra',
       pago: 'Pago', caja: 'Caja', banco: 'Banco', cheque: 'Cheque',
       reversal: 'Anulación', note_customer: 'Nota cliente', note_supplier: 'Nota proveedor',
-      order_close: 'Cancelación parcial'
+      order_close: 'Cancelación parcial', order_close_reversal: 'Anulación cancelación parcial'
     };
     const lines = e.lines || [];
     inner.innerHTML =

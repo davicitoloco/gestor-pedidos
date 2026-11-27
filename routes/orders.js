@@ -1514,6 +1514,107 @@ router.post('/:id/cancel-pending', (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// ── DELETE /api/orders/:id/cancellations/:cancId ─────────────────────────────
+// Elimina una cancelación del historial y repone las unidades canceladas como
+// pendientes de entrega. Si el pedido había quedado "Entregado y cerrado" (o
+// "Entregado") por esa cancelación y vuelve a tener pendiente, regresa a
+// "Entrega parcial" (o "Pendiente" si no tiene nada entregado). También genera
+// un asiento que revierte el ajuste contable hecho al cancelar.
+router.delete('/:id/cancellations/:cancId', (req, res) => {
+  try {
+    if (!isAdminLike(req)) return res.status(403).json({ error: 'Solo administradores pueden eliminar cancelaciones' });
+    const orderId = Number(req.params.id);
+    const cancId  = Number(req.params.cancId);
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
+    if (!order) return res.status(404).json({ error: 'Pedido no encontrado' });
+    const canc = db.prepare('SELECT * FROM order_cancellations WHERE id = ? AND order_id = ?').get(cancId, orderId);
+    if (!canc) return res.status(404).json({ error: 'Cancelación no encontrada' });
+
+    const cancItems = db.prepare(`
+      SELECT ci.order_item_id, ci.product_name, ci.quantity_cancelled, oi.unit_price, oi.discount
+      FROM order_cancellation_items ci JOIN order_items oi ON ci.order_item_id = oi.id
+      WHERE ci.cancellation_id = ?
+    `).all(cancId);
+
+    const cancelSub = cancItems.reduce((s, i) => s + i.quantity_cancelled * i.unit_price * (1 - (i.discount || 0) / 100), 0);
+    const cancelTotal = cancelSub
+      * (1 - (order.discount  || 0) / 100)
+      * (1 - (order.discount2 || 0) / 100)
+      * (1 - (order.discount3 || 0) / 100)
+      * (1 - (order.discount4 || 0) / 100);
+
+    const stamp = new Date().toISOString().slice(0, 10);
+    const hasAdjustment = cancelTotal > 0.005 && db.prepare(
+      "SELECT id FROM journal_entries WHERE ref_type='order_close' AND ref_id=? LIMIT 1"
+    ).get(orderId);
+    const saleEntry = db.prepare(
+      "SELECT id FROM journal_entries WHERE ref_type='order' AND ref_id=? AND is_reversed=0"
+    ).get(orderId);
+    if (hasAdjustment && saleEntry) checkPeriodClosed(stamp);
+
+    withTransaction(() => {
+      db.prepare('DELETE FROM order_cancellation_items WHERE cancellation_id = ?').run(cancId);
+      db.prepare('DELETE FROM order_cancellations WHERE id = ?').run(cancId);
+
+      // Recalcular estado (no tocar pedidos cancelados ni con devolución)
+      let newStatus = order.status;
+      if (['Entrega parcial', 'Entregado', 'Entregado y cerrado'].includes(order.status)) {
+        const summary = db.prepare(`
+          SELECT oi.quantity,
+            COALESCE((SELECT SUM(di.quantity_delivered) FROM delivery_items di WHERE di.order_item_id = oi.id), 0) AS total_delivered,
+            COALESCE((SELECT SUM(ci.quantity_cancelled) FROM order_cancellation_items ci WHERE ci.order_item_id = oi.id), 0) AS total_cancelled
+          FROM order_items oi WHERE oi.order_id = ?
+        `).all(orderId);
+        const allDone = summary.length > 0 && summary.every(r => r.total_delivered + r.total_cancelled >= r.quantity - 0.0001);
+        const anyDone = summary.some(r => r.total_delivered > 0);
+        if (!allDone) newStatus = anyDone ? 'Entrega parcial' : 'Pendiente';
+      }
+
+      const itemsSummary = cancItems.map(i => `${i.product_name} x${i.quantity_cancelled}`).join(', ');
+      const noteLine = `[Cancelación eliminada ${stamp}] ${itemsSummary}`;
+      const newNotes = order.notes ? `${order.notes}\n${noteLine}` : noteLine;
+      db.prepare("UPDATE orders SET status=?, notes=?, updated_at=datetime('now','localtime') WHERE id=?")
+        .run(newStatus, newNotes, orderId);
+
+      // ── Revertir el ajuste contable de esa cancelación ──────────────────────
+      if (hasAdjustment && saleEntry) {
+        const deudores  = findAcctBySubtype('Clientes');
+        const ventas    = findAcctByCode('4.1.01');
+        const ivaVentas = findAcctByCode('2.1.03');
+        if (deudores && ventas) {
+          const orderNum = String(order.order_sequence).padStart(3, '0');
+          let lines;
+          if (order.iva_exempt || !ivaVentas) {
+            lines = [
+              { account_id: deudores.id, debit: cancelTotal, credit: 0 },
+              { account_id: ventas.id,   debit: 0, credit: cancelTotal },
+            ];
+          } else {
+            const iva   = Math.round(cancelTotal * 0.21 * 100) / 100;
+            const gross = cancelTotal + iva;
+            lines = [
+              { account_id: deudores.id,  debit: gross, credit: 0 },
+              { account_id: ventas.id,    debit: 0,     credit: cancelTotal },
+              { account_id: ivaVentas.id, debit: 0,     credit: iva },
+            ];
+          }
+          recordJournal({
+            date:     stamp,
+            desc:     `Anulación de cancelación de unidades pendientes - pedido #${orderNum} - cliente ${order.customer_name}`,
+            ref_type: 'order_close_reversal',
+            ref_id:   orderId,
+            lines,
+            userId:   req.session.userId
+          });
+        }
+      }
+    });
+
+    const updated = db.prepare('SELECT status, notes FROM orders WHERE id = ?').get(orderId);
+    res.json({ success: true, ...updated });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // ── DELETE /api/orders/:id/deliveries/:delivId ───────────────────────────────
 router.delete('/:id/deliveries/:delivId', (req, res) => {
   try {
