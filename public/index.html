@@ -2800,13 +2800,13 @@
 
 <!-- ===================================================== MODAL: Cancelar unidades pendientes -->
 <div id="close-partial-modal" class="modal-overlay hidden">
-  <div class="modal" style="max-width:640px">
+  <div class="modal modal-scrollable" style="max-width:640px">
     <div class="modal-header">Cancelar unidades pendientes</div>
     <div class="modal-form-body">
       <p style="font-size:.88rem;color:var(--text-muted);margin-bottom:14px">
         Elegí cuántas unidades pendientes de cada ítem cancelar (por defecto, todo lo pendiente). Lo ya entregado queda como está (y podés seguir registrando devoluciones sobre eso). Si no queda nada pendiente en ningún ítem, el pedido pasa a <strong>"Entregado y cerrado"</strong>; si queda pendiente en algún ítem, sigue en <strong>"Entrega parcial"</strong>. No se modifica el stock. Se genera un asiento contable de ajuste que revierte solo el valor de lo cancelado.
       </p>
-      <div style="max-height:280px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm);margin-bottom:16px">
+      <div style="max-height:min(280px,40vh);overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm);margin-bottom:16px">
         <table class="table" style="font-size:.88rem">
           <thead><tr>
             <th>Producto</th>
