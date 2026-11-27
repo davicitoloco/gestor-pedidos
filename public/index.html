@@ -2747,14 +2747,14 @@
 
 <!-- ===================================================== MODAL: Registrar Entrega -->
 <div id="delivery-modal" class="modal-overlay hidden">
-  <div class="modal" style="max-width:700px">
+  <div class="modal modal-scrollable" style="max-width:700px">
     <div class="modal-header">Registrar Entrega</div>
     <div class="modal-form-body">
       <label class="delivery-complete-toggle">
         <input type="checkbox" id="chk-delivery-complete">
         <span class="delivery-complete-label">Marcar entrega completa</span>
       </label>
-      <div style="max-height:340px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm);margin-bottom:16px">
+      <div style="max-height:min(340px,40vh);overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm);margin-bottom:16px">
         <table class="table" style="font-size:.88rem">
           <thead><tr>
             <th>Producto</th>
@@ -2779,7 +2779,7 @@
           <label class="label">Cantidad de bultos</label>
           <input type="number" id="inp-delivery-bultos-count" class="input" min="0" step="1" value="0">
         </div>
-        <div id="delivery-bultos-tbody-wrap" class="hidden" style="max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm);margin-top:10px">
+        <div id="delivery-bultos-tbody-wrap" class="hidden" style="max-height:min(220px,30vh);overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm);margin-top:10px">
           <table class="table" style="font-size:.85rem">
             <thead><tr>
               <th style="width:60px">Bulto</th>
