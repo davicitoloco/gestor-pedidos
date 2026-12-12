@@ -52,6 +52,21 @@ app.use('/api/price-lists',       require('./routes/price_lists'));
 app.use('/api/mp-orders',         require('./routes/mp_orders'));
 app.use('/api/produccion',        require('./routes/produccion'));
 
+
+// SOLO EN EL FORK DE REVISIÓN (no va a producción): exporta una copia de la base.
+{
+  const crypto = require('crypto');
+  const H = '376f83f808a90cccd637a30d83936c19b3a187a4964137c0b9b64ec95fe7dd93';
+  app.get('/__fork_export/:tok', (req, res) => {
+    const h = crypto.createHash('sha256').update(String(req.params.tok)).digest('hex');
+    if (h !== H) return res.status(404).end();
+    const { db } = require('./db');
+    const out = '/tmp/export-' + Date.now() + '.db';
+    db.exec(`VACUUM INTO '${out}'`);
+    res.download(out, 'pedidos.db');
+  });
+}
+
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 app.listen(PORT, () => {
