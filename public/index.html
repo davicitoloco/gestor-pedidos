@@ -339,6 +339,10 @@
           <div class="card hidden" id="deliveries-card">
             <div class="card-header card-header-flex">
               <span>Historial de entregas</span>
+              <button type="button" class="btn btn-secondary btn-sm hidden" id="btn-reservar" title="Reservar la mercadería preparada para este pedido">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+                Reservar mercadería
+              </button>
               <button type="button" class="btn btn-secondary btn-sm admin-only" id="btn-register-delivery">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                 Registrar entrega
@@ -719,7 +723,9 @@
           <table class="table">
             <thead><tr>
               <th>Artículo</th>
-              <th class="text-center" style="width:120px">Stock actual</th>
+              <th class="text-center" style="width:110px" title="Lo que hay físicamente en el depósito">En depósito</th>
+              <th class="text-center" style="width:100px" title="Preparado y reservado para pedidos">Reservado</th>
+              <th class="text-center" style="width:100px" title="En depósito menos reservado: lo que se puede prometer">Disponible</th>
               <th class="text-center" style="width:150px">Ganchera</th>
               <th class="text-center" style="width:120px">Diferencia</th>
               <th style="width:150px">Última actualiz.</th>
@@ -2794,6 +2800,65 @@
     <div class="modal-actions">
       <button class="btn btn-ghost" id="btn-delivery-cancel">Cancelar</button>
       <button class="btn btn-primary" id="btn-delivery-confirm">Confirmar entrega</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================================================== MODAL: Reservar mercadería del pedido -->
+<div id="reserva-modal" class="modal-overlay hidden">
+  <div class="modal modal-scrollable" style="max-width:820px">
+    <div class="modal-header" id="reserva-modal-title">Reservar mercadería</div>
+    <div class="modal-form-body">
+      <p style="font-size:.86rem;color:var(--text-muted);margin-bottom:12px">
+        Lo que prepara el depósito queda <strong>reservado</strong> para este pedido: el stock en depósito no cambia, pero deja de estar disponible para otros pedidos.
+        El stock baja recién cuando se registra la entrega. Si la mercadería está preparada para otro pedido, usá <strong>Traer de otro pedido</strong>.
+      </p>
+      <div style="display:flex;justify-content:flex-end;margin-bottom:8px">
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-reserva-todo">Reservar todo lo disponible</button>
+      </div>
+      <div style="max-height:min(380px,45vh);overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm)">
+        <table class="table" style="font-size:.86rem">
+          <thead><tr>
+            <th>Producto</th>
+            <th style="text-align:right" title="Lo que falta entregar">Pendiente</th>
+            <th style="text-align:right;width:110px">Reservado</th>
+            <th style="text-align:right" title="Stock en depósito del artículo">En depósito</th>
+            <th style="text-align:right" title="En depósito menos lo reservado para todos los pedidos">Disponible</th>
+            <th style="width:150px"></th>
+          </tr></thead>
+          <tbody id="reserva-modal-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="btn-reserva-cancel">Cerrar</button>
+      <button class="btn btn-primary" id="btn-reserva-confirm">Guardar reservas</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================================================== MODAL: Traer reserva de otro pedido / ver reservas de un artículo -->
+<div id="pasar-modal" class="modal-overlay hidden">
+  <div class="modal modal-scrollable" style="max-width:680px">
+    <div class="modal-header" id="pasar-modal-title">Traer de otro pedido</div>
+    <div class="modal-form-body">
+      <p id="pasar-modal-info" style="font-size:.86rem;color:var(--text-muted);margin-bottom:12px"></p>
+      <div style="max-height:min(340px,45vh);overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm)">
+        <table class="table" style="font-size:.86rem">
+          <thead><tr>
+            <th>Pedido</th>
+            <th>Cliente</th>
+            <th>Fecha entrega</th>
+            <th style="text-align:right">Reservado</th>
+            <th class="pasar-col" style="width:190px"></th>
+          </tr></thead>
+          <tbody id="pasar-modal-tbody"></tbody>
+        </table>
+      </div>
+      <div id="pasar-modal-empty" class="empty-state hidden" style="padding:18px"><p>No hay mercadería reservada de este artículo en otros pedidos.</p></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="btn-pasar-close">Cerrar</button>
     </div>
   </div>
 </div>

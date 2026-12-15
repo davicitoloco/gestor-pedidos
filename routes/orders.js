@@ -6,6 +6,7 @@ const { getSucursalFilter, getInsertSucursalId } = require('../lib/sucursal');
 const { acctBySubtype, acctByCode, recordJournal } = require('../lib/accounting');
 const { cobroStatus } = require('../lib/cobro');
 const priceListAlert = require('../lib/priceListAlert');
+const reservas = require('../lib/reservas');
 
 // Fallback lookups que no requieren accepts_movements=1, para no fallar
 // silenciosamente en DBs donde el flag está en 0.
@@ -1091,6 +1092,7 @@ router.put('/:id', (req, res) => {
         efe, chq, newSucursalId, newVendorId, newPriceListId,
         id
       );
+      const reservasSnap = finalItems !== undefined ? reservas.snapshotPedido(id) : null;
       if (finalItems !== undefined) {
         db.prepare('DELETE FROM order_items WHERE order_id = ?').run(id);
         if (finalItems.length > 0) {
@@ -1164,6 +1166,12 @@ router.put('/:id', (req, res) => {
           "UPDATE journal_entries SET is_reversed=1 WHERE ref_type='order' AND ref_id=? AND is_reversed=0"
         ).run(id);
       }
+
+      // Reservas de stock: si cambiaron los ítems se reasignan por artículo, y
+      // nunca quedan por encima de lo pendiente (ni en un pedido cancelado).
+      if (reservasSnap) reservas.restaurarPedido(id, reservasSnap, req.session.userId);
+      reservas.ajustarPedido(id, req.session.userId,
+        finalStatus === 'Cancelado' ? 'Pedido cancelado' : 'Se modificó el pedido');
     });
 
     // Aviso solo si la lista cambió en esta edición (no en cada guardado).
@@ -1248,6 +1256,7 @@ router.post('/:id/deliveries', (req, res) => {
         return res.status(400).json({ error: `La cantidad a entregar supera lo pendiente (algunas unidades ya fueron canceladas)` });
     }
 
+    const reservasTomadas = [];
     withTransaction(() => {
       const dr = db.prepare(
         'INSERT INTO deliveries (order_id, notes, created_by) VALUES (?, ?, ?)'
@@ -1269,6 +1278,7 @@ router.post('/:id/deliveries', (req, res) => {
 
       // Descontar stock por entrega
       const ref = `Pedido #${String(order.order_sequence).padStart(3, '0')}`;
+      const orderNumStr = String(order.order_sequence).padStart(3, '0');
       for (const item of validItems) {
         const oi = db.prepare('SELECT product_id, product_name FROM order_items WHERE id = ?').get(item.order_item_id);
         let productId = oi && oi.product_id;
@@ -1281,6 +1291,9 @@ router.post('/:id/deliveries', (req, res) => {
           db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?').run(qty, productId);
           db.prepare(`INSERT INTO stock_movements (product_id, type, quantity, reference, created_by, sucursal_id) VALUES (?, 'egreso', ?, ?, ?, ?)`)
             .run(productId, qty, ref, req.session.userId, getInsertSucursalId(req));
+          // Reservas: la entrega usa lo reservado para este pedido; si saca
+          // mercadería reservada para otro, esa reserva se libera y se avisa.
+          reservasTomadas.push(...reservas.alEntregar(item.order_item_id, qty, req.session.userId, orderNumStr));
         }
       }
 
@@ -1367,7 +1380,7 @@ router.post('/:id/deliveries', (req, res) => {
       for (const it of remitoItems) insRI.run(remitoId, it.product_name, it.quantity, it.unit_price, it.discount);
     });
 
-    res.json({ success: true });
+    res.json({ success: true, reservas_tomadas: reservasTomadas });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -1455,6 +1468,8 @@ router.post('/:id/cancel-pending', (req, res) => {
         'INSERT INTO order_cancellation_items (cancellation_id, order_item_id, product_name, quantity_cancelled) VALUES (?, ?, ?, ?)'
       );
       for (const it of cancelItems) insCI.run(cancellationId, it.order_item_id, it.product_name, it.quantity_cancelled);
+      // Lo cancelado deja de estar pendiente: su reserva se libera.
+      reservas.ajustarPedido(id, req.session.userId, 'Unidades pendientes canceladas');
 
       // ¿Queda algo pendiente en algún ítem tras esta cancelación?
       const stillPending = itemRows.some(r => {
@@ -1976,7 +1991,10 @@ router.delete('/:id', (req, res) => {
     if (!order) return res.status(404).json({ error: 'Pedido no encontrado' });
     if (isVendor(req) && order.created_by !== req.session.userId)
       return res.status(403).json({ error: 'No podés eliminar pedidos de otros vendedores' });
-    db.prepare('DELETE FROM orders WHERE id = ?').run(id);
+    withTransaction(() => {
+      reservas.liberarPedidoCompleto(id, req.session.userId, 'Pedido eliminado');
+      db.prepare('DELETE FROM orders WHERE id = ?').run(id);
+    });
     res.json({ success: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });

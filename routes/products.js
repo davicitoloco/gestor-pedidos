@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { db, withTransaction } = require('../db');
+require('../lib/reservas'); // crea las tablas de reservas (se reasignan al unificar duplicados)
 
 function requireAuth(req, res, next) {
   if (!req.session.userId) return res.status(401).json({ error: 'No autenticado' });
@@ -148,6 +149,8 @@ router.post('/deduplicate', requireAdmin, (req, res) => {
           db.prepare('UPDATE order_items SET product_id=? WHERE product_id=?').run(keep.id, dup.id);
           // Reasignar referencias en stock_movements
           db.prepare('UPDATE stock_movements SET product_id=? WHERE product_id=?').run(keep.id, dup.id);
+          db.prepare('UPDATE stock_reservas SET product_id=? WHERE product_id=?').run(keep.id, dup.id);
+          db.prepare('UPDATE stock_reserva_movs SET product_id=? WHERE product_id=?').run(keep.id, dup.id);
           // En price_list_items: eliminar los del duplicado donde ya existe el producto a conservar
           db.prepare(`
             DELETE FROM price_list_items
