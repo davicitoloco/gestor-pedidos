@@ -32,6 +32,7 @@ function isAdmin()      { return state.user && state.user.role === 'admin'; }
 function isSubAdmin()   { return state.user && state.user.role === 'subadmin'; }
 function isAdminLike()  { return state.user && (state.user.role === 'admin' || state.user.role === 'subadmin'); }
 function isVendor()     { return state.user && state.user.role === 'vendedor'; }
+function canPrepare()   { return state.user && ['admin','subadmin','deposito'].includes(state.user.role); }
 function isDeposito()   { return state.user && state.user.role === 'deposito'; }
 
 /* ================================================================ STATE */
@@ -516,6 +517,7 @@ async function openOrderForm(orderId, prefillCustomer = null) {
   if ($('inp-price-list-id')) $('inp-price-list-id').value  = '';
   if (isAdminLike() || isDeposito()) $('btn-register-delivery').classList.remove('hidden');
   $('btn-close-partial').classList.add('hidden');
+  $('btn-reservar').classList.add('hidden');
   state.orderPriceListId = null;
   state.allowedProducts  = null;
   state.allowedPriceMap  = null;
@@ -569,6 +571,7 @@ async function openOrderForm(orderId, prefillCustomer = null) {
       }
       // "Cancelar unidades pendientes" solo tiene sentido en Entrega parcial.
       if (o.status === 'Entrega parcial' && isAdminLike()) $('btn-close-partial').classList.remove('hidden');
+      $('btn-reservar').classList.toggle('hidden', !(canPrepare() && !['Cancelado', 'Entregado y cerrado', 'Entregado'].includes(o.status)));
       if ($('inp-vendor-id') && isAdmin())         $('inp-vendor-id').value     = o.vendor_id || '';
       if ($('inp-sucursal-id'))                     $('inp-sucursal-id').value    = o.sucursal_id || '';
       if ($('inp-price-list-id') && isAdmin()) $('inp-price-list-id').value  = o.price_list_id || '';
@@ -3260,13 +3263,14 @@ $('btn-delivery-confirm').addEventListener('click', async () => {
   const btn = $('btn-delivery-confirm');
   btn.disabled = true;
   try {
-    await api('POST', `/orders/${orderId}/deliveries`, {
+    const r = await api('POST', `/orders/${orderId}/deliveries`, {
       notes: $('inp-delivery-notes').value.trim(),
       items,
       bultos
     });
     $('delivery-modal').classList.add('hidden');
     toast('Entrega registrada', 'success');
+    avisarReservasTomadas(r && r.reservas_tomadas);
     await afterDeliveryChange(orderId);
   } catch (err) { toast(err.message, 'error'); }
   finally { btn.disabled = false; }
@@ -3408,6 +3412,7 @@ async function afterDeliveryChange(orderId) {
     $('inp-status').value = updated.status;
     state.currentOrderStatus = updated.status;
     $('form-status-badge').innerHTML = statusBadge(updated.status);
+    $('btn-reservar').classList.toggle('hidden', !(canPrepare() && !['Cancelado', 'Entregado y cerrado', 'Entregado'].includes(updated.status)));
     updateReturnButtonVisibility();
     loadDeliveries(orderId);
   }
@@ -3439,8 +3444,9 @@ async function quickDeliverTotal(orderId, orderNumber) {
     const ok = await confirm(`¿Confirmar la entrega total de lo que falta del pedido #${orderNumber}?`);
     if (!ok) return;
 
-    await api('POST', `/orders/${orderId}/deliveries`, { notes: 'Entrega total', items });
+    const r = await api('POST', `/orders/${orderId}/deliveries`, { notes: 'Entrega total', items });
     toast('Entrega registrada', 'success');
+    avisarReservasTomadas(r && r.reservas_tomadas);
     await afterDeliveryChange(orderId);
   } catch (err) { toast(err.message, 'error'); }
 }
@@ -4043,9 +4049,11 @@ function renderStock(products) {
   if (!products.length) { tbody.innerHTML = ''; noEl.classList.remove('hidden'); return; }
   noEl.classList.add('hidden');
 
-  let totalStock = 0, totalPending = 0, totalDiff = 0;
+  let totalStock = 0, totalPending = 0, totalDiff = 0, totalRes = 0, totalDisp = 0;
   tbody.innerHTML = products.map(p => {
     totalStock   += p.stock;
+    totalRes     += p.reservado || 0;
+    totalDisp    += p.disponible ?? p.stock;
     totalPending += p.pending_orders;
     totalDiff    += p.difference;
     const diff    = p.difference;
@@ -4058,7 +4066,11 @@ function renderStock(products) {
     const rowCls = diff < 0 ? 'stock-critical' : (p.stock_min > 0 && p.stock <= p.stock_min && p.stock > 0 ? 'stock-low' : '');
     return `<tr class="${rowCls}">
       <td style="font-weight:500">${esc(p.name)}</td>
-      <td class="text-center" style="font-weight:700;font-size:1.05rem">${p.stock}</td>
+      <td class="text-center" style="font-weight:700;font-size:1.05rem${p.stock < 0 ? ';color:var(--error)' : ''}">${p.stock}</td>
+      <td class="text-center">${p.reservado > 0
+        ? `<a href="#" onclick="event.preventDefault();openReservasProducto(${p.id})" title="Ver para qué pedidos está reservado" style="font-weight:600">${fmtQty(p.reservado)}</a>`
+        : '<span style="color:var(--text-muted)">—</span>'}</td>
+      <td class="text-center" style="font-weight:700;${(p.disponible ?? p.stock) < 0 ? 'color:var(--error)' : ''}">${fmtQty(p.disponible ?? p.stock)}</td>
       <td class="text-center" style="color:var(--text-muted)">${p.pending_orders > 0 ? `<strong>${p.pending_orders}</strong>` : '—'}</td>
       <td class="text-center">${diffFmt}</td>
       <td>${lastUpd}</td>
@@ -4076,6 +4088,8 @@ function renderStock(products) {
     tfoot.innerHTML = `<tr style="border-top:2px solid var(--border);font-weight:700;background:var(--surface)">
       <td style="padding:10px 12px">TOTAL</td>
       <td class="text-center">${totalStock}</td>
+      <td class="text-center">${fmtQty(totalRes)}</td>
+      <td class="text-center">${fmtQty(totalDisp)}</td>
       <td class="text-center">${totalPending}</td>
       <td class="text-center" style="color:${diffColor}">${totalDiff >= 0 ? '+' : ''}${totalDiff}</td>
       <td colspan="2"></td>
@@ -4172,8 +4186,9 @@ $('btn-stock-edit-save').addEventListener('click', async () => {
       const quantity = parseFloat($('inp-stock-edit-qty').value);
       const note     = $('inp-stock-edit-note').value.trim();
       if (isNaN(quantity)) { toast('Ingresá una cantidad válida', 'error'); return; }
-      await api('PUT', `/stock/${_stockEditId}`, { quantity, note });
+      const r = await api('PUT', `/stock/${_stockEditId}`, { quantity, note });
       toast('Stock actualizado', 'success');
+      avisarReservasTomadas(r && r.reservas_tomadas);
     } else if (_stockEditTab === 'ingreso') {
       const quantity = parseFloat($('inp-stock-edit-ingreso-qty').value);
       const notes    = $('inp-stock-edit-ingreso-note').value.trim();
@@ -7565,3 +7580,142 @@ $('btn-dep-gest-done').addEventListener('click',  () => $('dep-gestionar-modal')
 
 /* ================================================================ INIT */
 checkAuth();
+
+
+/* ================================================================ RESERVAS DE STOCK POR PEDIDO */
+// Preparar un pedido = reservar mercadería del depósito para sus ítems.
+// En depósito / reservado / disponible; el stock baja recién en la entrega.
+function fmtQty(n) {
+  n = Number(n) || 0;
+  return n % 1 === 0 ? String(n) : n.toFixed(2);
+}
+
+function avisarReservasTomadas(list) {
+  if (!list || !list.length) return;
+  const txt = list.map(l => `${fmtQty(l.quantity)} × ${l.product_name} del pedido #${l.order_number}`).join('; ');
+  toast(`Se usó mercadería que estaba reservada: ${txt}. Esos pedidos vuelven a tener falta.`, 'info');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').classList.add('hidden'), 9000);
+}
+
+let _reservaOrderId = null;
+let _reservaData = null;
+
+$('btn-reservar').addEventListener('click', () => openReservaModal(state.editingOrderId));
+$('btn-reserva-cancel').addEventListener('click', () => $('reserva-modal').classList.add('hidden'));
+$('reserva-modal').addEventListener('click', e => { if (e.target === $('reserva-modal')) $('reserva-modal').classList.add('hidden'); });
+$('btn-pasar-close').addEventListener('click', () => $('pasar-modal').classList.add('hidden'));
+$('pasar-modal').addEventListener('click', e => { if (e.target === $('pasar-modal')) $('pasar-modal').classList.add('hidden'); });
+
+async function openReservaModal(orderId) {
+  if (!orderId) return;
+  _reservaOrderId = orderId;
+  try {
+    _reservaData = await api('GET', `/reservas/pedido/${orderId}`);
+    renderReservaModal();
+    $('reserva-modal').classList.remove('hidden');
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+function renderReservaModal() {
+  const d = _reservaData;
+  $('reserva-modal-title').textContent = `Reservar mercadería — pedido #${d.order_number} (${d.customer_name})`;
+  $('btn-reserva-confirm').disabled = !d.editable;
+  $('btn-reserva-todo').disabled = !d.editable;
+  $('reserva-modal-tbody').innerHTML = d.items.map(it => {
+    const sinProducto = !it.product_id;
+    const max = it.pendiente;
+    const dispColor = (it.disponible ?? 0) < 0 ? 'var(--error)' : ((it.disponible ?? 0) > 0 ? 'var(--success)' : 'var(--text-muted)');
+    return `<tr>
+      <td>${esc(it.product_name)}${sinProducto ? '<br><span style="font-size:.75rem;color:var(--text-muted)">No está en el catálogo</span>' : ''}</td>
+      <td class="text-right">${fmtQty(it.pendiente)}</td>
+      <td class="text-right">
+        <input type="number" class="input reserva-qty-inp" data-item-id="${it.order_item_id}"
+          data-orig="${it.reservado}" data-disp="${it.disponible ?? 0}"
+          min="0" max="${max}" step="any" value="${fmtQty(it.reservado)}"
+          style="width:90px;text-align:right;padding:5px 8px"
+          ${(sinProducto || max <= 0 || !d.editable) ? 'disabled' : ''}>
+      </td>
+      <td class="text-right">${it.en_deposito == null ? '—' : fmtQty(it.en_deposito)}</td>
+      <td class="text-right" style="font-weight:600;color:${dispColor}">${it.disponible == null ? '—' : fmtQty(it.disponible)}</td>
+      <td class="text-right">${(!sinProducto && d.editable && it.falta > 0)
+        ? `<button type="button" class="btn btn-ghost btn-sm" onclick="openPasarModal(${it.product_id}, ${it.order_item_id})">Traer de otro pedido</button>`
+        : ''}</td>
+    </tr>`;
+  }).join('');
+}
+
+$('btn-reserva-todo').addEventListener('click', () => {
+  document.querySelectorAll('.reserva-qty-inp').forEach(inp => {
+    if (inp.disabled) return;
+    const orig = parseFloat(inp.dataset.orig) || 0;
+    const disp = Math.max(0, parseFloat(inp.dataset.disp) || 0);
+    const max  = parseFloat(inp.max) || 0;
+    inp.value = fmtQty(Math.min(max, orig + disp));
+  });
+});
+
+$('btn-reserva-confirm').addEventListener('click', async () => {
+  const items = [];
+  document.querySelectorAll('.reserva-qty-inp').forEach(inp => {
+    if (inp.disabled) return;
+    const v = parseFloat(inp.value) || 0;
+    if (Math.abs(v - (parseFloat(inp.dataset.orig) || 0)) > 0.0001)
+      items.push({ order_item_id: Number(inp.dataset.itemId), reservado: v });
+  });
+  if (!items.length) { $('reserva-modal').classList.add('hidden'); return; }
+  const btn = $('btn-reserva-confirm');
+  btn.disabled = true;
+  try {
+    _reservaData = await api('PUT', `/reservas/pedido/${_reservaOrderId}`, { items });
+    $('reserva-modal').classList.add('hidden');
+    toast('Reservas guardadas', 'success');
+  } catch (err) { toast(err.message, 'error'); }
+  finally { btn.disabled = false; }
+});
+
+// Con toItemId: traer reserva de otro pedido a ese ítem. Sin toItemId: solo ver
+// para qué pedidos está reservado el artículo (desde Gestión de stock).
+window.openPasarModal = async function(productId, toItemId) {
+  try {
+    const data = await api('GET', `/reservas/producto/${productId}`);
+    const toItem = toItemId && _reservaData ? _reservaData.items.find(i => i.order_item_id === toItemId) : null;
+    const rows = data.reservas.filter(r => !toItem || r.order_id !== _reservaData.order_id);
+    $('pasar-modal-title').textContent = toItem
+      ? `Traer ${data.name} de otro pedido`
+      : `Reservas de ${data.name}`;
+    $('pasar-modal-info').textContent = toItem
+      ? `Al pedido #${_reservaData.order_number} le faltan ${fmtQty(toItem.falta)} por reservar. Lo que pases deja de estar reservado para el otro pedido.`
+      : `En depósito ${fmtQty(data.en_deposito)}, reservado ${fmtQty(data.reservado)}, disponible ${fmtQty(data.disponible)}.`;
+    document.querySelectorAll('#pasar-modal .pasar-col').forEach(el => el.classList.toggle('hidden', !toItem));
+    $('pasar-modal-empty').classList.toggle('hidden', rows.length > 0);
+    $('pasar-modal-tbody').innerHTML = rows.map(r => `<tr>
+      <td><span class="order-num">#${esc(r.order_number)}</span></td>
+      <td>${esc(r.customer_name)}</td>
+      <td>${fmtDate(r.delivery_date)}</td>
+      <td class="text-right" style="font-weight:600">${fmtQty(r.reservado)}</td>
+      ${toItem ? `<td class="text-right" style="white-space:nowrap">
+        <input type="number" class="input" id="pasar-qty-${r.order_item_id}" min="0" step="any"
+          value="${fmtQty(Math.min(r.reservado, toItem.falta))}" style="width:80px;text-align:right;padding:5px 8px">
+        <button type="button" class="btn btn-primary btn-sm" onclick="pasarReserva(${r.order_item_id}, ${toItemId}, '${esc(r.order_number)}')">Pasar</button>
+      </td>` : ''}
+    </tr>`).join('');
+    $('pasar-modal').classList.remove('hidden');
+  } catch (err) { toast(err.message, 'error'); }
+};
+
+window.openReservasProducto = function(productId) { openPasarModal(productId, null); };
+
+window.pasarReserva = async function(fromItemId, toItemId, fromNum) {
+  const qty = parseFloat($(`pasar-qty-${fromItemId}`).value) || 0;
+  if (qty <= 0) { toast('Ingresá una cantidad mayor a 0', 'error'); return; }
+  const ok = await confirm(`¿Pasar ${fmtQty(qty)} unidades reservadas del pedido #${fromNum} al pedido #${_reservaData.order_number}?`);
+  if (!ok) return;
+  try {
+    await api('POST', '/reservas/pasar', { from_order_item_id: fromItemId, to_order_item_id: toItemId, quantity: qty });
+    toast(`Pasadas ${fmtQty(qty)} unidades del pedido #${fromNum}`, 'success');
+    $('pasar-modal').classList.add('hidden');
+    _reservaData = await api('GET', `/reservas/pedido/${_reservaOrderId}`);
+    renderReservaModal();
+  } catch (err) { toast(err.message, 'error'); }
+};

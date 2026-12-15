@@ -3,6 +3,7 @@ const express = require('express');
 const router  = express.Router();
 const { db, withTransaction } = require('../db');
 const { getSucursalFilter, getInsertSucursalId } = require('../lib/sucursal');
+const reservas = require('../lib/reservas');
 
 function requireAuth(req, res, next) {
   if (!req.session.userId) return res.status(401).json({ error: 'No autenticado' });
@@ -57,6 +58,12 @@ router.get('/', requireAdmin, (req, res) => {
       )
       ORDER BY difference ASC, name ASC
     `).all();
+    // En depósito / reservado / disponible
+    const resMap = reservas.reservadoPorProducto();
+    for (const r of rows) {
+      r.reservado  = resMap[r.id] || 0;
+      r.disponible = r.stock - r.reservado;
+    }
     res.json(rows);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -120,6 +127,7 @@ router.put('/:article_id', requireAdmin, (req, res) => {
     const delta   = Math.abs(newQty - prevQty);
     const type    = newQty >= prevQty ? 'ajuste_entrada' : 'ajuste_salida';
     const note    = (req.body.note || '').trim();
+    let liberadas = [];
 
     withTransaction(() => {
       db.prepare('UPDATE products SET stock = ? WHERE id = ?').run(newQty, id);
@@ -127,9 +135,11 @@ router.put('/:article_id', requireAdmin, (req, res) => {
         INSERT INTO stock_movements (product_id, type, quantity, notes, previous_qty, new_qty, created_by, sucursal_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `).run(id, type, delta, note, prevQty, newQty, req.session.userId, getInsertSucursalId(req));
+      // Si el conteo dejó menos mercadería que la reservada, se liberan reservas.
+      liberadas = reservas.ajustarProducto(id, req.session.userId, 'Ajuste de stock');
     });
 
-    res.json(db.prepare('SELECT * FROM products WHERE id = ?').get(id));
+    res.json({ ...db.prepare('SELECT * FROM products WHERE id = ?').get(id), reservas_tomadas: liberadas });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
