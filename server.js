@@ -58,5 +58,6 @@ app.listen(PORT, () => {
   console.log(`\n  Candex Pro → http://localhost:${PORT}`);
   console.log(`  Base de datos      → ${DB_FILE} ${dbIsNew ? '[NUEVA]' : '[existente]'}`);
   if (dbIsNew) console.log('  ⚠  Base de datos creada desde cero. Si esto ocurre en cada deploy, el volumen no está montado correctamente.');
+  require('./lib/remitosLocal').startScheduler();
   console.log();
 });

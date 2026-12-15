@@ -233,4 +233,14 @@ router.put('/repairs/:id/complete', requireAdmin, (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// ── Envíos al local desde Drive (carga automática de remitos de fábrica)
+router.get('/remitos-local', requireAdmin, (req, res) => {
+  res.json(require('../lib/remitosLocal').status());
+});
+
+router.post('/remitos-local/sync', requireAdmin, async (req, res) => {
+  const run = await require('../lib/remitosLocal').syncFromDrive();
+  res.status(run && run.error ? 500 : 200).json(run);
+});
+
 module.exports = router;
