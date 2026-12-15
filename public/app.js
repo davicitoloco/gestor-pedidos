@@ -1157,11 +1157,37 @@ async function loadPriceLists() {
   } catch {}
 }
 
-// Subadmin puede elegir lista de precios (admin no tiene restricción de
-// productos, así que no necesita recalcular nada acá).
+// Al cambiar la lista de precios del pedido, los productos ya cargados toman el
+// precio de la nueva lista (se mantienen cantidades y descuentos). Si un
+// producto no está en esa lista, se usa su precio base, igual que al agregarlo.
+// Los precios editados a mano en las líneas también se reemplazan.
+let _repriceSeq = 0;
+async function repriceItemsForList() {
+  const seq = ++_repriceSeq;
+  const priceMap = await getPriceForList(effectivePriceListId());
+  if (seq !== _repriceSeq) return; // hubo otro cambio de lista mientras cargaba
+  let updated = 0;
+  state.items.forEach(item => {
+    const name = (item.product_name || '').trim().toLowerCase();
+    if (!name) return;
+    const match = (state.productCatalog || []).find(p => p.name.toLowerCase() === name);
+    if (!match) return;
+    const price = (priceMap && priceMap[match.id] !== undefined) ? priceMap[match.id] : match.base_price;
+    if (Number(item.unit_price) !== Number(price)) { item.unit_price = price; updated++; }
+  });
+  renderItems();
+  calcTotals();
+  if (updated > 0) {
+    const sel = $('inp-price-list-id');
+    const listName = sel && sel.value ? sel.options[sel.selectedIndex].text : 'la lista vigente';
+    toast(`${updated} precio${updated !== 1 ? 's' : ''} actualizado${updated !== 1 ? 's' : ''} según ${listName}`, 'success');
+  }
+}
+
 if ($('inp-price-list-id')) {
   $('inp-price-list-id').addEventListener('change', () => {
     if (!isAdmin()) refreshAllowedProducts();
+    repriceItemsForList();
   });
 }
 
