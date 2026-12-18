@@ -5,6 +5,7 @@ const { db, withTransaction } = require('../db');
 const { getSucursalFilter, getInsertSucursalId } = require('../lib/sucursal');
 const { acctBySubtype, acctByCode, recordJournal } = require('../lib/accounting');
 const { cobroStatus } = require('../lib/cobro');
+const priceListAlert = require('../lib/priceListAlert');
 
 // Fallback lookups que no requieren accepts_movements=1, para no fallar
 // silenciosamente en DBs donde el flag está en 0.
@@ -1011,6 +1012,8 @@ router.post('/', (req, res) => {
       return oid;
     });
 
+    priceListAlert.checkAndLog({ orderId, userId: req.session.userId, priceListId: finalPriceListId, action: 'create' });
+
     const order = db.prepare(`SELECT o.*, printf('%03d', o.order_sequence) AS order_number, COALESCE(u.full_name, u.username) AS vendor_name FROM orders o LEFT JOIN users u ON COALESCE(o.vendor_id, o.created_by) = u.id WHERE o.id = ?`).get(orderId);
     const orderItems = db.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id').all(orderId);
     res.status(201).json({ ...order, items: orderItems });
@@ -1162,6 +1165,11 @@ router.put('/:id', (req, res) => {
         ).run(id);
       }
     });
+
+    // Aviso solo si la lista cambió en esta edición (no en cada guardado).
+    if (Number(newPriceListId || 0) !== Number(existing.price_list_id || 0)) {
+      priceListAlert.checkAndLog({ orderId: id, userId: req.session.userId, priceListId: newPriceListId, action: 'edit' });
+    }
 
     const order = db.prepare(`SELECT o.*, printf('%03d', o.order_sequence) AS order_number, COALESCE(u.full_name, u.username) AS vendor_name FROM orders o LEFT JOIN users u ON COALESCE(o.vendor_id, o.created_by) = u.id WHERE o.id = ?`).get(id);
     const orderItems = db.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id').all(id);
