@@ -3,6 +3,7 @@ const express = require('express');
 const router  = express.Router();
 const { db, withTransaction } = require('../db');
 const { getInsertSucursalId } = require('../lib/sucursal');
+const llavesLib = require('../lib/llaves');
 
 function requireAuth(req, res, next) {
   if (!req.session.userId) return res.status(401).json({ error: 'No autenticado' });
@@ -59,9 +60,14 @@ router.get('/mp-proceso', (req, res) => {
              COALESCE(c.nueces,                  0) AS nueces,
              COALESCE(c.pestillos,               0) AS pestillos,
              COALESCE(c.observaciones,          '') AS observaciones,
-             c.updated_at
+             c.updated_at,
+             p.llave_product_id,
+             k.name AS llave_name,
+             COALESCE(kc.llaves, 0) AS llaves_familia
       FROM products p
       LEFT JOIN prod_mp_proceso c ON c.product_id = p.id
+      LEFT JOIN products k ON k.id = p.llave_product_id
+      LEFT JOIN prod_mp_proceso kc ON kc.product_id = p.llave_product_id
       WHERE p.active = 1
       ORDER BY p.name
     `).all();
@@ -282,12 +288,14 @@ router.post('/ingreso-componentes', (req, res) => {
     const VALID_ING_PIEZAS = Object.values(COL_PULIDAS).concat(PIEZAS_DIRECTAS);
     if (!VALID_ING_PIEZAS.includes(pieza)) return res.status(400).json({ error: 'Pieza inválida' });
 
+    // Las llaves de una familia se guardan en su artículo llave (ej. las de la 112 van a la 114).
+    const dest = pieza === 'llaves' ? llavesLib.destinoLlaves(pid) : pid;
     withTransaction(() => {
-      ensureRow('prod_mp_proceso', pid);
-      db.prepare(`UPDATE prod_mp_proceso SET ${pieza}=${pieza}+?, updated_at=datetime('now','localtime') WHERE product_id=?`).run(qty, pid);
-      db.prepare(`INSERT INTO prod_movimientos (tipo,product_id,pieza,cantidad,notas,created_by) VALUES ('ingreso_componentes',?,?,?,?,?)`).run(pid, pieza, qty, notas, req.session.userId);
+      ensureRow('prod_mp_proceso', dest);
+      db.prepare(`UPDATE prod_mp_proceso SET ${pieza}=${pieza}+?, updated_at=datetime('now','localtime') WHERE product_id=?`).run(qty, dest);
+      db.prepare(`INSERT INTO prod_movimientos (tipo,product_id,pieza,cantidad,notas,created_by) VALUES ('ingreso_componentes',?,?,?,?,?)`).run(dest, pieza, qty, notas, req.session.userId);
     });
-    res.json({ ok: true });
+    res.json({ ok: true, product_id: dest });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -306,9 +314,17 @@ router.post('/armar', (req, res) => {
     const cons = {};
     [...PIEZAS_CIRCUITO, ...PIEZAS_DIRECTAS].forEach(p => { cons[p] = Math.max(0, Number(consumo[p]) || 0); });
 
+    // Si la cerradura usa llaves de otro artículo (familia), las llaves salen de ese.
+    const llavePid = llavesLib.destinoLlaves(pid);
+    const llavesAparte = llavePid !== pid && cons.llaves > 0;
+
     withTransaction(() => {
       ensureRow('prod_mp_proceso', pid);
       const proc = db.prepare('SELECT * FROM prod_mp_proceso WHERE product_id=?').get(pid);
+      if (llavesAparte) {
+        ensureRow('prod_mp_proceso', llavePid);
+        proc.llaves = db.prepare('SELECT llaves FROM prod_mp_proceso WHERE product_id=?').get(llavePid).llaves;
+      }
 
       // Validate circuit pieces (use sincadas)
       for (const pieza of PIEZAS_CIRCUITO) {
@@ -337,12 +353,16 @@ router.post('/armar', (req, res) => {
       }
       for (const pieza of PIEZAS_DIRECTAS) {
         if (cons[pieza] <= 0) continue;
+        if (pieza === 'llaves' && llavesAparte) continue;
         sets.push(`${pieza}=${pieza}-?`);
         vals.push(qty * cons[pieza]);
       }
-      if (sets.length === 0) throw Object.assign(new Error('Debe consumir al menos una pieza'), { status: 400 });
+      if (sets.length === 0 && !llavesAparte) throw Object.assign(new Error('Debe consumir al menos una pieza'), { status: 400 });
       sets.push(`updated_at=datetime('now','localtime')`);
       db.prepare(`UPDATE prod_mp_proceso SET ${sets.join(',')} WHERE product_id=?`).run(...vals, pid);
+      if (llavesAparte) {
+        db.prepare(`UPDATE prod_mp_proceso SET llaves=llaves-?, updated_at=datetime('now','localtime') WHERE product_id=?`).run(qty * cons.llaves, llavePid);
+      }
 
       ensureRow('prod_terminadas', pid);
       db.prepare(`UPDATE prod_terminadas SET cantidad=cantidad+?, updated_at=datetime('now','localtime') WHERE product_id=?`).run(qty, pid);
@@ -366,13 +386,30 @@ router.post('/armar', (req, res) => {
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
 
+// ── Llaves por familia ────────────────────────────────────────
+// GET: familias armadas y qué llave usa cada artículo.
+// PUT: { asignaciones: [{ product_id, llave_product_id|null }] }
+
+router.get('/llaves-familias', (req, res) => {
+  try { res.json(llavesLib.familias()); }
+  catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+router.put('/llaves-familias', (req, res) => {
+  try {
+    if (!['admin','subadmin'].includes(req.session.role)) return res.status(403).json({ error: 'Solo un administrador puede cambiar las familias de llaves' });
+    withTransaction(() => llavesLib.guardarAsignaciones(req.body.asignaciones));
+    res.json(llavesLib.familias());
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+
 // ── POST /api/produccion/ajuste ───────────────────────────────
 
 router.post('/ajuste', (req, res) => {
   try {
     const { etapa, product_id, campo, delta, notas = '' } = req.body;
     if (!etapa || !product_id || !campo) return res.status(400).json({ error: 'Faltan parámetros' });
-    const pid = Number(product_id);
+    let pid = Number(product_id);
     const d   = Number(delta);
     if (isNaN(d) || d === 0) return res.status(400).json({ error: 'Delta inválido' });
 
@@ -382,12 +419,14 @@ router.post('/ajuste', (req, res) => {
 
     const TABLE = { proceso: 'prod_mp_proceso', terminadas: 'prod_terminadas' };
     const table = TABLE[etapa];
+    if (etapa === 'proceso' && campo === 'llaves') pid = llavesLib.destinoLlaves(pid);
 
     withTransaction(() => {
       ensureRow(table, pid);
       const row    = db.prepare(`SELECT ${campo} AS val FROM ${table} WHERE product_id=?`).get(pid);
       const newVal = (row ? row.val : 0) + d;
-      if (newVal < 0) throw Object.assign(new Error('El ajuste resultaría en stock negativo'), { status: 400 });
+      // Las llaves pueden estar en negativo (los remitos las descuentan aunque no alcancen).
+      if (newVal < 0 && campo !== 'llaves') throw Object.assign(new Error('El ajuste resultaría en stock negativo'), { status: 400 });
       db.prepare(`UPDATE ${table} SET ${campo}=?, updated_at=datetime('now','localtime') WHERE product_id=?`).run(newVal, pid);
       db.prepare(`INSERT INTO prod_movimientos (tipo,product_id,pieza,cantidad,etapa,notas,created_by) VALUES ('ajuste_manual',?,?,?,?,?,?)`).run(pid, campo, d, etapa, notas || `Ajuste ${campo}`, req.session.userId);
     });

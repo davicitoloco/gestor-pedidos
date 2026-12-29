@@ -2160,6 +2160,7 @@
           <span>Sección B — Potencial para armar</span>
           <div style="display:flex;gap:8px">
             <button class="btn btn-ghost btn-sm" id="btn-prod-refresh-proceso">Actualizar</button>
+            <button class="btn btn-secondary btn-sm" id="btn-prod-llaves-fam">Llaves por familia</button>
             <button class="btn btn-secondary btn-sm" id="btn-prod-aj-proceso">Ajuste manual</button>
             <button class="btn btn-primary btn-sm" id="btn-prod-ingcomp">+ Ingresar componentes</button>
           </div>
@@ -3627,6 +3628,32 @@
 </div>
 
 <!-- ===================================================== MODAL: Ingresar componentes -->
+<div id="prod-llaves-fam-modal" class="modal-overlay hidden">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-header"><h3>Llaves por familia</h3></div>
+    <div class="modal-form-body">
+      <p style="font-size:.82rem;color:var(--text-muted);margin-bottom:8px">
+        Las llaves de una familia se cargan en su artículo llave (con "+ Ingresar componentes", pieza Llaves).
+        Cada cerradura que entra al local con un remito descuenta <b id="prod-llaves-fam-por">2</b> llaves de su familia.
+      </p>
+      <table class="table" style="font-size:.85rem;margin-bottom:16px">
+        <thead><tr><th>Llave</th><th>Cerraduras</th><th class="text-right">Llaves</th></tr></thead>
+        <tbody id="prod-llaves-fam-resumen"></tbody>
+      </table>
+      <div class="table-wrap" style="max-height:340px;overflow:auto">
+        <table class="table" style="font-size:.85rem">
+          <thead><tr><th>Cerradura</th><th>Usa llaves de</th></tr></thead>
+          <tbody id="prod-llaves-fam-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="btn-prod-llaves-fam-cancel">Cerrar</button>
+      <button class="btn btn-primary" id="btn-prod-llaves-fam-save">Guardar</button>
+    </div>
+  </div>
+</div>
+
 <div id="prod-ingcomp-modal" class="modal-overlay hidden">
   <div class="modal" style="max-width:460px">
     <div class="modal-header"><h3>Ingresar componentes</h3></div>

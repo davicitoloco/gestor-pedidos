@@ -6860,6 +6860,7 @@ function prodTipoBadge(tipo) {
     armado:              ['success', 'Armado'],
     ingreso_componentes: ['info',    'Ingreso comp.'],
     ajuste_manual:       ['default', 'Ajuste'],
+    consumo_llaves:      ['warning', 'Llaves (remito)'],
     ingreso_deposito:    ['success', 'Ingreso dep.'],
     egreso_deposito:     ['warning', 'Egreso dep.'],
     // legacy
@@ -6957,6 +6958,28 @@ function fmtPZ(v, isSin) {
   return `<span style="${bold}${color}">${v}</span>`;
 }
 
+// Llaves por familia: si la cerradura usa llaves de otro artículo, se muestra el stock de ese.
+function prodLlavesDe(r) {
+  return r.llave_product_id ? (r.llaves_familia || 0) : (r.llaves || 0);
+}
+
+function prodLlaveCorto(name) {
+  const m = String(name || '').match(/\b\d{3}\b.*$/);
+  return m ? m[0] : (name || '');
+}
+
+function fmtLlavesCell(r) {
+  if (!r.llave_product_id) return fmtPZ(r.llaves, false);
+  const v = r.llaves_familia || 0;
+  const neg = v < 0 ? 'color:var(--danger);font-weight:700;' : '';
+  const own = r.llave_product_id === r.product_id;
+  const num = v ? `<span style="${neg}">${v}</span>` : '<span style="color:var(--text-muted);font-size:.78rem">0</span>';
+  const tag = own
+    ? '<div style="font-size:.68rem;color:var(--text-muted)">familia</div>'
+    : `<div style="font-size:.68rem;color:var(--text-muted)">de ${esc(prodLlaveCorto(r.llave_name))}</div>`;
+  return `<span title="Llaves de la familia ${esc(r.llave_name || '')}">${num}${tag}</span>`;
+}
+
 function renderProdProceso(rows) {
   const tbody = $('prod-proceso-tbody');
   if (!rows.length) {
@@ -6971,7 +6994,7 @@ function renderProdProceso(rows) {
       crp:r.cremalleras_pulidas,crs:r.cremalleras_sincadas,
       cop:r.combinaciones_pulidas,cos:r.combinaciones_sincadas,
       cfp:r.contrafrentes_pulidos,cfs:r.contrafrentes_sincados,
-      ll:r.llaves,nu:r.nueces,pe:r.pestillos
+      ll:prodLlavesDe(r),nu:r.nueces,pe:r.pestillos
     });
     return `<tr class="${cls}" data-pid="${r.product_id}">
       <td style="font-weight:500;font-size:.82rem">${esc(r.name)}</td>
@@ -6985,7 +7008,7 @@ function renderProdProceso(rows) {
       <td class="text-center">${fmtPZ(r.combinaciones_sincadas,true)}</td>
       <td class="text-center">${fmtPZ(r.contrafrentes_pulidos,false)}</td>
       <td class="text-center">${fmtPZ(r.contrafrentes_sincados,true)}</td>
-      <td class="text-center">${fmtPZ(r.llaves,false)}</td>
+      <td class="text-center">${fmtLlavesCell(r)}</td>
       <td class="text-center">${fmtPZ(r.nueces,false)}</td>
       <td class="text-center">${fmtPZ(r.pestillos,false)}</td>
       <td class="prod-obs-cell" data-pid="${r.product_id}" title="Clic para editar" style="font-size:.8rem">${esc(r.observaciones)||'<span style="color:var(--text-muted)">—</span>'}</td>
@@ -7038,6 +7061,58 @@ $('prod-proceso-tbody').addEventListener('click', e => {
 $('btn-prod-refresh-proceso').addEventListener('click', () => { loadProdChapa(); loadProdProceso(); });
 $('btn-prod-aj-proceso').addEventListener('click',      () => openProdAjusteModal('proceso'));
 $('btn-prod-ingcomp').addEventListener('click',          openProdIngcompModal);
+$('btn-prod-llaves-fam').addEventListener('click',       openProdLlavesFamModal);
+
+// ── Modal: Llaves por familia ─────────────────────────────────
+
+let _prodLlavesFam = null;
+
+async function openProdLlavesFamModal() {
+  try {
+    _prodLlavesFam = await api('GET', '/produccion/llaves-familias');
+    renderProdLlavesFam();
+    $('prod-llaves-fam-modal').classList.remove('hidden');
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+function renderProdLlavesFam() {
+  const d = _prodLlavesFam;
+  $('prod-llaves-fam-resumen').innerHTML = d.familias.length
+    ? d.familias.map(f => `
+        <tr>
+          <td style="font-weight:600">${esc(f.llave_name)}</td>
+          <td style="font-size:.82rem">${f.cerraduras.map(c => esc(prodLlaveCorto(c.name))).join(', ')}</td>
+          <td class="text-right" style="font-weight:700;${f.llaves < 0 ? 'color:var(--danger)' : ''}">${f.llaves}</td>
+        </tr>`).join('')
+    : '<tr><td colspan="3" class="text-center" style="color:var(--text-muted);padding:12px">Todavía no hay familias armadas</td></tr>';
+  const opts = d.articulos.map(a => `<option value="${a.product_id}">${esc(a.name)}</option>`).join('');
+  $('prod-llaves-fam-tbody').innerHTML = d.articulos.map(a => `
+    <tr>
+      <td style="font-size:.85rem">${esc(a.name)}</td>
+      <td><select class="input select" data-pid="${a.product_id}" style="padding:3px 6px;font-size:.82rem">
+        <option value="">— No se controla —</option>${opts}
+      </select></td>
+    </tr>`).join('');
+  $('prod-llaves-fam-tbody').querySelectorAll('select[data-pid]').forEach(sel => {
+    const a = d.articulos.find(x => x.product_id === Number(sel.dataset.pid));
+    sel.value = a && a.llave_product_id ? String(a.llave_product_id) : '';
+  });
+  $('prod-llaves-fam-por').textContent = d.llaves_por_cerradura;
+}
+
+$('btn-prod-llaves-fam-cancel').addEventListener('click', () => $('prod-llaves-fam-modal').classList.add('hidden'));
+$('btn-prod-llaves-fam-save').addEventListener('click', async () => {
+  const asignaciones = [...$('prod-llaves-fam-tbody').querySelectorAll('select[data-pid]')].map(sel => ({
+    product_id: Number(sel.dataset.pid),
+    llave_product_id: sel.value ? Number(sel.value) : null
+  }));
+  try {
+    _prodLlavesFam = await api('PUT', '/produccion/llaves-familias', { asignaciones });
+    renderProdLlavesFam();
+    toast('Familias de llaves guardadas', 'success');
+    loadProdProceso();
+  } catch (err) { toast(err.message, 'error'); }
+});
 
 // ── Tab: Terminadas ────────────────────────────────────────────
 
@@ -7310,9 +7385,10 @@ $('btn-prod-ic-confirm').addEventListener('click', async () => {
   const notas   = $('inp-prod-ic-notas').value.trim();
   if (!pid || cantidad <= 0) { toast('Artículo y cantidad requeridos', 'error'); return; }
   try {
-    await api('POST', '/produccion/ingreso-componentes', { product_id: pid, pieza, cantidad, notas });
+    const r = await api('POST', '/produccion/ingreso-componentes', { product_id: pid, pieza, cantidad, notas });
     $('prod-ingcomp-modal').classList.add('hidden');
-    toast('Componentes ingresados', 'success');
+    const dest = r && r.product_id && r.product_id !== pid ? _prodProceso.find(p => p.product_id === r.product_id) : null;
+    toast(dest ? `Llaves cargadas en la familia ${dest.name}` : 'Componentes ingresados', 'success');
     loadProdProceso();
   } catch (err) { toast(err.message, 'error'); }
 });
