@@ -314,9 +314,12 @@ router.post('/armar', (req, res) => {
     const cons = {};
     [...PIEZAS_CIRCUITO, ...PIEZAS_DIRECTAS].forEach(p => { cons[p] = Math.max(0, Number(consumo[p]) || 0); });
 
-    // Si la cerradura usa llaves de otro artículo (familia), las llaves salen de ese.
-    const llavePid = llavesLib.destinoLlaves(pid);
-    const llavesAparte = llavePid !== pid && cons.llaves > 0;
+    // Las cerraduras con familia de llaves no descuentan llaves al armar:
+    // las descuenta el remito cuando entran al local (2 por cerradura), así no se cuentan dos veces.
+    const conFamilia = !!llavesLib.llaveDe(pid);
+    if (conFamilia) cons.llaves = 0;
+    const llavePid = pid;
+    const llavesAparte = false;
 
     withTransaction(() => {
       ensureRow('prod_mp_proceso', pid);

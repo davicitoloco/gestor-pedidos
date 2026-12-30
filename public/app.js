@@ -7337,7 +7337,12 @@ function openProdArmarModal(pid, name, rd) {
   $('inp-arm-cremalleras').value    = (rd.crs||0) > 0 ? 1 : 0;
   $('inp-arm-combinaciones').value  = (rd.cos||0) > 0 ? 1 : 0;
   $('inp-arm-contrafrentes').value  = (rd.cfs||0) > 0 ? 1 : 0;
-  $('inp-arm-llaves').value         = (rd.ll||0) > 0 ? 2 : 0;
+  // Con familia de llaves, las llaves las descuenta el remito al entrar al local, no el armado.
+  const armRow = _prodProceso.find(r => r.product_id === pid);
+  const llavesPorRemito = !!(armRow && armRow.llave_product_id);
+  $('inp-arm-llaves').value         = llavesPorRemito ? 0 : ((rd.ll||0) > 0 ? 2 : 0);
+  $('inp-arm-llaves').disabled      = llavesPorRemito;
+  $('inp-arm-llaves').title         = llavesPorRemito ? 'Las llaves de esta familia se descuentan con el remito al entrar al local' : '';
   $('inp-arm-nueces').value         = (rd.nu||0) > 0 ? 1 : 0;
   $('inp-arm-pestillos').value      = (rd.pe||0) > 0 ? 1 : 0;
   $('inp-arm-notas').value          = '';
